@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TestMind Project Manager</title>
+    
+    <!-- Chosen Palette: TestMind Dark Mode (Azul Escuro/Preto com Acento Ciano Neon) -->
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/dayjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/isBetween.js"></script>
+    <style>
+        :root {
+            --background-dark: #0a192f;
+            --primary-accent: #00c6ff;
+            --primary-accent-darker: #00a5d9;
+            --card-dark: #1e293b;
+            --border-dark: #334155;
+            --text-light: #e2e8f0;
+            --text-muted: #94a3b8;
+        }
+        body {
+            background-color: var(--background-dark);
+            color: var(--text-light);
+            font-family: 'Poppins', sans-serif;
+        }
+        .sidebar { transition: width 0.3s ease; }
+        .sidebar-closed { width: 5.5rem; }
+        .sidebar-open { width: 16rem; }
+        
+        .sidebar .nav-text { 
+            opacity: 0; 
+            max-width: 0; 
+            overflow: hidden; 
+            transition: opacity 0.3s ease, max-width 0.3s ease; 
+        }
+        .sidebar-open .nav-text { 
+            opacity: 1; 
+            max-width: 200px;
+        }
+        
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 600px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 320px;
+            max-height: 400px;
+        }
+        @media (min-width: 768px) {
+            .chart-container { height: 350px; }
+        }
+        .calendar-day-event {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 4px;
+            height: 6px;
+            border-radius: 3px;
+        }
+        .project-event {
+            display: flex;
+            align-items: center;
+            gap: 1px;
+            margin-top: 2px;
+            padding: 1px 2px;
+            border-radius: 3px;
+            font-size: 0.65rem;
+            line-height: 1;
+            white-space: normal;          /* permite quebra de linha */
+            overflow-wrap: anywhere;      /* garante quebra em palavras longas */
+            overflow: visible; /* permit tooltip to overflow */
+            text-overflow: ellipsis;
+            max-width: 100%;
+            min-width: 0; /* importante para evitar overflow em flex containers */
+            position: relative; /* base for absolute tooltip */
+            z-index: 1;
+        }
+        .project-event-dot {
+            flex-shrink: 0;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+        }
+        /* nome do projeto: permite quebra e várias linhas na visão semanal */
+        .project-name {
+            display: block;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            font-size: 0.8rem;
+            line-height: 1.05;
+            color: inherit;
+        }
+        /* garante que o container de eventos semanais não cause overflow horizontal */
+        .calendar-day-weekly .events-container {
+            max-width: 100%;
+            min-width: 0;
+            overflow-x: hidden;
+        }
+        .calendar-tooltip {
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%) translateY(-6px);
+            background: #1e293b;
+            border: 1px solid #334155;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 0.75rem;
+            white-space: nowrap;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.15s ease, transform 0.15s ease;
+            z-index: 50;
+        }
+        .project-event:hover .calendar-tooltip {
+            opacity: 1;
+            transform: translateX(-50%) translateY(-10px);
+        }
+        .calendar-day {
+            min-height: 64px; /* Reduced for compactness */
+        }
+        .calendar-day-weekly {
+            min-height: 220px; /* Mais espaço na visão semanal para evitar scroll vertical */
+            /* opcional: aumentar ainda mais se quiser mais linhas visíveis */
+        }
+        .calendar-tooltip {
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #1e293b;
+            border: 1px solid #334155;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            white-space: nowrap;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+            z-index: 10;
+        }
+        .project-event:hover .calendar-tooltip {
+            opacity: 1;
+        }
+        .calendar-tooltip {
+        /* kept for legacy inline tooltips if needed (hidden by default) */
+        display: none;
+    }
+
+    /* Tooltip fix: tooltip appended ao body com posição fixa */
+    .calendar-tooltip-floating {
+        position: fixed;
+        background: #1e293b;
+        border: 1px solid #334155;
+        padding: 6px 10px;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        color: var(--text-light);
+        white-space: nowrap;
+        pointer-events: none;
+        box-shadow: 0 6px 18px rgba(2,6,23,0.6);
+        transform-origin: top left;
+        z-index: 9999;
+        opacity: 0;
+        transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+    .calendar-tooltip-floating.show {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    </style>
+</head>
+<body class="flex h-screen overflow-hidden">
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar sidebar-open bg-slate-900/80 backdrop-blur-sm p-4 flex flex-col h-full border-r border-slate-800 z-10 relative">
+        <!-- Sidebar Toggle Button -->
+        <button id="sidebar-toggle" class="absolute top-4 right-4 p-1 rounded-md text-slate-400 hover:bg-slate-700 z-20">
+            <svg id="toggle-icon" xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 transition-transform duration-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+            </svg>
+        </button>
+        <div class="flex flex-col items-center justify-start mb-8">
+            <!-- Brand/Logo Wrapper (Fixed to left - NO overlap with toggle button) -->
+            <div id="brand-wrapper" class="flex items-center gap-2 overflow-hidden w-full justify-start transition-all duration-300">
+                <!-- Logo Icon (SVG) -->
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-[var(--primary-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2m-3 14v-2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M12 6V4m0 16v-2M8 12a4 4 0 118 0 4 4 0 01-8 0z" />
+                </svg>
+                <!-- Logo Text -->
+                <span id="sidebar-brand" class="nav-text text-xl font-bold whitespace-nowrap">TestMind</span>
+            </div>
+        </div>
+        <nav class="flex flex-col space-y-2">
+            <!-- Nav Links -->
+            <a href="#" data-page="dashboard" class="nav-link flex items-center p-2 rounded-md bg-slate-700/50 text-white gap-4 justify-start">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+                <span class="nav-text whitespace-nowrap">Dashboard</span>
+            </a>
+            <a href="#" data-page="projects" class="nav-link flex items-center p-2 rounded-md text-slate-400 hover:bg-slate-700 hover:text-white gap-4 justify-start">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+                <span class="nav-text whitespace-nowrap">Projetos</span>
+            </a>
+             <a href="#" data-page="reports" class="nav-link flex items-center p-2 rounded-md text-slate-400 hover:bg-slate-700 hover:text-white gap-4 justify-start">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                <span class="nav-text whitespace-nowrap">Relatórios</span>
+            </a>
+        </nav>
+        <div class="mt-auto">
+            <!-- User Info/Avatar -->
+            <div id="user-info-link" class="flex items-center p-2 justify-start gap-4">
+                <img class="h-10 w-10 rounded-full object-cover" src="https://placehold.co/100x100/0a192f/00c6ff?text=QA" alt="User Avatar">
+                <div id="user-info-text" class="nav-text">
+                    <p class="font-semibold text-sm whitespace-nowrap">Usuário Admin</p>
+                    <p class="text-xs text-slate-400 whitespace-nowrap">ADMIN</p>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-6 lg:p-8 overflow-y-auto">
+        
+        <!-- Dashboard Page -->
+        <div id="page-dashboard" class="page">
+            <h1 class="text-3xl font-bold text-white mb-2">Dashboard Gerencial</h1>
+            <p class="text-slate-400 mb-8">Visão geral dos projetos e métricas de QA.</p>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 mb-8">
+                <!-- Metric Cards -->
+                <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var(--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Total de Projetos</h3>
+                    <p id="total-projects-metric" class="text-3xl font-bold text-white mt-1">0</p>
+                </div>
+                 <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var(--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Projetos Ativos</h3>
+                    <p id="active-projects-metric" class="text-3xl font-bold text-white mt-1">0</p>
+                </div>
+                 <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var(--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Projetos Concluídos</h3>
+                    <p id="completed-projects-metric" class="text-3xl font-bold text-white mt-1">0</p>
+                </div>
+                 <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var(--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Aguardando Início</h3>
+                    <p id="pending-projects-metric" class="text-3xl font-bold text-white mt-1">0</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-8">
+                <!-- Charts -->
+                <div class="lg:col-span-3 bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                    <h3 class="font-semibold mb-4">Projetos por Tipo de Contrato</h3>
+                    <div class="chart-container h-72">
+                        <canvas id="projectsByTypeChart"></canvas>
+                    </div>
+                </div>
+                <div class="lg:col-span-2 bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                    <h3 class="font-semibold mb-4">Status dos Projetos</h3>
+                     <div class="chart-container h-72">
+                        <canvas id="projectsByStatusChart"></canvas>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Calendar -->
+            <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                 <div id="calendar-header" class="flex justify-between items-center mb-4">
+                    <button id="prev-period" class="p-2 rounded-md hover:bg-slate-700">&lt;</button>
+                    <h2 id="calendar-title" class="text-xl font-semibold"></h2>
+                    <button id="next-period" class="p-2 rounded-md hover:bg-slate-700">&gt;</button>
+                    <button id="toggle-view" class="ml-4 px-3 py-1 rounded-md bg-slate-700 text-white text-sm">Semanal</button>
+                </div>
+                <div id="calendar-grid" class="grid grid-cols-7 gap-1">
+                    <!-- Calendar will be generated here -->
+                </div>
+                <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+                    <div class="flex items-center gap-2"><span class="h-3 w-3 rounded-full bg-green-500"></span>Pacote Fechado</div>
+                    <div class="flex items-center gap-2"><span class="h-3 w-3 rounded-full bg-yellow-500"></span>Projeto Fechado</div>
+                    <div class="flex items-center gap-2"><span class="h-3 w-3 rounded-full bg-purple-500"></span>Contrato por Hora</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Projects Page -->
+        <div id="page-projects" class="page hidden">
+            <h1 class="text-3xl font-bold text-white mb-8">Lista de Projetos</h1>
+             <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left">
+                        <thead>
+                            <tr class="border-b border-slate-700 text-sm text-slate-400">
+                                <th class="p-4">Nome do Projeto</th>
+                                <th class="p-4">Cliente</th>
+                                <th class="p-4">Status</th>
+                                <th class="p-4">Data de Início</th>
+                                <th class="p-4">Data de Fim</th>
+                            </tr>
+                        </thead>
+                        <tbody id="projects-table-body">
+                            <!-- Project rows will be injected here -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Project Details Page (NEW) -->
+        <div id="page-project-details" class="page hidden">
+            <button id="back-to-projects" class="mb-4 text-slate-400 hover:text-cyan-400 flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                Voltar para Projetos
+            </button>
+            <h1 id="project-details-title" class="text-3xl font-bold text-white mb-2">Detalhes do Projeto: [Nome]</h1>
+            <p id="project-details-client" class="text-slate-400 mb-8">Cliente: </p>
+
+            <!-- Project Metrics -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var(--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Testes Totais</h3>
+                    <p id="metric-total-tests" class="text-3xl font-bold text-white mt-1"></p>
+                </div>
+                <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var(--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Bugs Encontrados</h3>
+                    <p id="metric-bugs-found" class="text-3xl font-bold text-red-400 mt-1"></p>
+                </div>
+                 <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Cobertura de Testes</h3>
+                    <p id="metric-coverage" class="text-3xl font-bold text-green-400 mt-1"></p>
+                </div>
+                 <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                    <h3 class="text-sm font-medium text-slate-400">Status</h3>
+                    <p id="metric-status" class="text-3xl font-bold text-white mt-1"></p>
+                </div>
+            </div>
+            
+            <!-- Project Charts -->
+            <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-8">
+                <div class="lg:col-span-3 bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                    <h3 class="font-semibold mb-4">Tendência de Performance (Tempo médio de Teste em segundos)</h3>
+                    <div class="chart-container h-72">
+                        <canvas id="projectPerformanceChart"></canvas>
+                    </div>
+                </div>
+                <div class="lg:col-span-2 bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                    <h3 class="font-semibold mb-4">Distribuição de Severidade de Bugs</h3>
+                     <div class="chart-container h-72">
+                        <canvas id="projectBugSeverityChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Team Members -->
+            <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)] mb-6">
+                <h3 class="font-semibold mb-4">Equipe de QA</h3>
+                <div id="project-team-list" class="flex flex-wrap gap-4">
+                    <!-- Team members will be injected here -->
+                </div>
+            </div>
+
+            <!-- BUG LIST (NEW SECTION) -->
+            <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                <h3 class="font-semibold text-xl mb-4">Log de Anomalias Encontradas</h3>
+                <div id="project-bug-list">
+                    <!-- Bug list will be injected here -->
+                </div>
+            </div>
+        </div>
+
+        
+        <!-- Reports Page (Placeholder) -->
+        <div id="page-reports" class="page hidden">
+            <h1 class="text-3xl font-bold text-white mb-2">Relatórios</h1>
+            <p class="text-slate-400">Seção para geração e exportação de relatórios consolidados.</p>
+             <div class="mt-8 bg-[var(--card-dark)] p-8 rounded-lg border border-[var,--border-dark)] text-center">
+                <svg xmlns="http://www.w3.org/2000/svg" class="mx-auto h-12 w-12 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                 <h2 class="mt-4 text-xl font-semibold">Em Desenvolvimento</h2>
+                 <p class="mt-2 text-slate-400">A funcionalidade de exportação de relatórios em PDF/DOCX será implementada no backend (Django).</p>
+             </div>
+        </div>
+    </main>
+
+<script>
+dayjs.extend(window.dayjs_plugin_isBetween);
+
+document.addEventListener('DOMContentLoaded', () => {
+
+    // --- MOCK DATA (Enhanced with detailed Bug List focused on Consultoria) ---
+    const mockProjects = [
+        { 
+            id: 1, name: 'Plataforma E-commerce XPTO', client: 'Tech Solutions', status: 'Em Execução', startDate: '2025-10-01', endDate: '2025-11-15', plan: 'Pacote Fechado', systemType: 'Web', 
+            metrics: { totalTests: 1200, bugsFound: 8, coverage: '92%' },
+            performance: [{ month: 'Set', speed: 1.5 }, { month: 'Out', speed: 1.2 }, { month: 'Nov', speed: 1.1 }],
+            bugSeverity: { critical: 3, high: 2, medium: 2, low: 1 },
+            team: [{ name: "João Silva", role: "Líder QA" }, { name: "Maria Santos", role: "Testador Funcional" }, { name: "Pedro Souza", role: "Testador de Performance" }],
+            bugList: [
+                { id: 'BUG-001A', title: 'O campo \'Valor Total\' não atualiza após a remoção de um item do carrinho.', severity: 'Alta', testBatch: 'Teste de Aceitação (UAT)', moduleAffected: 'Carrinho de Compras', dateFound: '2025-10-15' },
+                { id: 'BUG-002C', title: 'O filtro de pesquisa por data no Painel Administrativo não funciona em navegadores Firefox.', severity: 'Média', testBatch: 'Teste de Regressão', moduleAffected: 'Painel Admin', dateFound: '2025-10-16' },
+                { id: 'BUG-003D', title: 'Tempo de resposta da API de login excede 5 segundos sob carga média de 50 usuários simultâneos.', severity: 'Crítico', testBatch: 'Teste de Performance', moduleAffected: 'Autenticação', dateFound: '2025-10-17' },
+                { id: 'BUG-004B', title: 'Erro de digitação no rótulo da opção "Gerar Relatório Anual".', severity: 'Baixa', testBatch: 'Teste Exploratório', moduleAffected: 'Relatórios', dateFound: '2025-10-17' },
+                { id: 'BUG-005A', title: 'A validação do campo \'CPF\' aceita menos de 11 dígitos, permitindo o envio do formulário.', severity: 'Alta', testBatch: 'Teste Funcional', moduleAffected: 'Cadastro de Cliente', dateFound: '2025-10-18' },
+                { id: 'BUG-006C', title: 'Não há limitação de tentativas de login, permitindo ataques de força bruta.', severity: 'Crítico', testBatch: 'Teste de Segurança', moduleAffected: 'Autenticação', dateFound: '2025-10-18' },
+                { id: 'BUG-007B', title: 'O botão \'Voltar\' na tela de confirmação de pedido não é intuitivo (cor cinza claro).', severity: 'Média', testBatch: 'Teste de Usabilidade', moduleAffected: 'Checkout', dateFound: '2025-10-19' },
+                { id: 'BUG-008D', title: 'O sistema trava ao processar mais de 500 pedidos por minuto.', severity: 'Crítico', testBatch: 'Teste de Stress', moduleAffected: 'Processamento', dateFound: '2025-10-19' },
+            ]
+        },
+        { 
+            id: 2, name: 'App Mobile de Finanças', client: 'Fintech Corp', status: 'Em Execução', startDate: '2025-09-20', endDate: '2025-10-25', plan: 'Projeto Fechado', systemType: 'Mobile',
+            metrics: { totalTests: 800, bugsFound: 5, coverage: '98%' },
+            performance: [{ month: 'Ago', speed: 2.1 }, { month: 'Set', speed: 1.8 }, { month: 'Out', speed: 1.7 }],
+            bugSeverity: { critical: 0, high: 2, medium: 2, low: 1 },
+            team: [{ name: "Fernanda Costa", role: "Mobile QA" }, { name: "Carlos Oliveira", role: "Analista de Segurança" }],
+            bugList: [
+                { id: 'BUG-009', title: 'App crasha ao tentar fazer biometria no Android 13.', severity: 'Alto', testBatch: 'Teste de Compatibilidade', moduleAffected: 'Login/Biometria', dateFound: '2025-10-10' },
+                { id: 'BUG-010', title: 'Atraso de 2s no carregamento do extrato.', severity: 'Alto', testBatch: 'Teste de Performance', moduleAffected: 'Extrato', dateFound: '2025-10-05' },
+                { id: 'BUG-011', title: 'Cor da página de erro 404 incorreta.', severity: 'Baixo', testBatch: 'Teste de Usabilidade', moduleAffected: 'UI Geral', dateFound: '2025-09-22' },
+                { id: 'BUG-012', title: 'Campo de valor de transferência aceita mais de 2 decimais.', severity: 'Médio', testBatch: 'Teste Funcional', moduleAffected: 'Transferência', dateFound: '2025-09-25' },
+                { id: 'BUG-013', title: 'Cor do tema escuro está inconsistente na tela de Ajuda.', severity: 'Médio', testBatch: 'Teste de Usabilidade', moduleAffected: 'Ajuda', dateFound: '2025-09-22' },
+            ]
+        },
+        { 
+            id: 3, name: 'API de Pagamentos Gateway', client: 'PayFast', status: 'Concluído', startDate: '2025-08-10', endDate: '2025-09-30', plan: 'Contrato por Hora', systemType: 'API',
+            metrics: { totalTests: 3500, bugsFound: 3, coverage: '100%' },
+            performance: [{ month: 'Jul', speed: 0.8 }, { month: 'Ago', speed: 0.6 }, { month: 'Set', speed: 0.5 }],
+            bugSeverity: { critical: 2, high: 1, medium: 0, low: 0 },
+            team: [{ name: "Rafael Mendes", role: "QA Automation" }, { name: "Juliana Lima", role: "Engenheira de Testes" }],
+            bugList: [
+                { id: 'BUG-014', title: 'Falha de comunicação com o webhook de estorno.', severity: 'Crítico', testBatch: 'Teste de Integração', moduleAffected: 'Webhooks', dateFound: '2025-09-15' },
+                { id: 'BUG-015', title: 'Transações simultâneas geram erro de concorrência.', severity: 'Crítico', testBatch: 'Teste de Concorrência', moduleAffected: 'Transações', dateFound: '2025-09-10' },
+                { id: 'BUG-016', title: 'Timeout de 10s em 5% das requisições POST.', severity: 'Alto', testBatch: 'Teste de Performance', moduleAffected: 'POST /v1/pay', dateFound: '2025-09-05' },
+            ]
+        },
+        { id: 4, name: 'Sistema de Gestão Interna', client: 'VarejoGlobal', status: 'Pausado', startDate: '2025-10-05', endDate: '2025-12-20', plan: 'Projeto Fechado', systemType: 'Web' },
+        { id: 5, name: 'Firmware para IoT Device', client: 'ConnectThings', status: 'Aguardando Início', startDate: '2025-11-01', endDate: '2026-01-15', plan: 'Pacote Fechado', systemType: 'Embarcado' },
+        { 
+            id: 6, name: 'Refatoração do Legado', client: 'Indústria Forte', status: 'Em Execução', startDate: '2025-10-15', endDate: '2025-11-30', plan: 'Contrato por Hora', systemType: 'Desktop',
+            metrics: { totalTests: 500, bugsFound: 4, coverage: '75%' },
+            performance: [{ month: 'Ago', speed: 3.5 }, { month: 'Set', speed: 3.0 }, { month: 'Out', speed: 2.8 }],
+            bugSeverity: { critical: 1, high: 1, medium: 1, low: 1 },
+            team: [{ name: "André Rocha", role: "Testador Sênior" }],
+            bugList: [
+                { id: 'BUG-018', title: 'Vazamento de memória após 3 horas de uso contínuo.', severity: 'Crítico', testBatch: 'Teste de Estabilidade', moduleAffected: 'Memória/Geral', dateFound: '2025-11-03' },
+                { id: 'BUG-019', title: 'Crash aleatório ao salvar arquivo grande.', severity: 'Alto', testBatch: 'Teste Funcional', moduleAffected: 'Salvar Arquivos', dateFound: '2025-11-01' },
+                { id: 'BUG-020', title: 'Interface desorganizada em monitores 4K.', severity: 'Médio', testBatch: 'Teste de Compatibilidade', moduleAffected: 'UI/Resolução', dateFound: '2025-10-25' },
+                { id: 'BUG-021', title: 'Scroll bar não aparece em telas pequenas.', severity: 'Baixo', testBatch: 'Teste de Usabilidade', moduleAffected: 'Desktop Client', dateFound: '2025-10-20' },
+            ]
+        },
+    ];
+
+    // --- STATE MANAGEMENT ---
+    let state = {
+        currentPage: 'dashboard',
+        currentDate: dayjs(),
+        calendarView: 'month', // Novo: 'month' ou 'week'
+        charts: {}
+    };
+
+    // Tooltip flutuante - mover para cima para evitar TDZ/ReferenceError
+    let tooltipEl = null;
+    
+    // --- UI ELEMENTS ---
+    const sidebar = document.getElementById('sidebar');
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    const toggleIcon = document.getElementById('toggle-icon'); 
+    const navLinks = document.querySelectorAll('.nav-link');
+    const userInfoLink = document.getElementById('user-info-link'); 
+    const pages = document.querySelectorAll('.page');
+    const calendarGrid = document.getElementById('calendar-grid');
+    const calendarTitle = document.getElementById('calendar-title');
+    const prevPeriodBtn = document.getElementById('prev-period');
+    const nextPeriodBtn = document.getElementById('next-period');
+    const toggleViewBtn = document.getElementById('toggle-view');
+    const backToProjectsBtn = document.getElementById('back-to-projects');
+
+    // --- Calendar controls: prev/next/toggle listeners ---
+    prevPeriodBtn.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        if (state.calendarView === 'month') {
+            state.currentDate = state.currentDate.subtract(1, 'month');
+        } else {
+            state.currentDate = state.currentDate.subtract(1, 'week');
+        }
+        renderCalendar();
+    });
+
+    nextPeriodBtn.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        if (state.calendarView === 'month') {
+            state.currentDate = state.currentDate.add(1, 'month');
+        } else {
+            state.currentDate = state.currentDate.add(1, 'week');
+        }
+        renderCalendar();
+    });
+
+    toggleViewBtn.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        state.calendarView = state.calendarView === 'month' ? 'week' : 'month';
+        renderCalendar();
+    });
+
+
+    // --- NAVIGATION ---
+    sidebarToggle.addEventListener('click', () => {
+        const wasOpen = sidebar.classList.contains('sidebar-open');
+        
+        sidebar.classList.toggle('sidebar-open');
+        sidebar.classList.toggle('sidebar-closed');
+
+        toggleIcon.classList.toggle('rotate-180', wasOpen); 
+
+        const targetElements = [...navLinks, userInfoLink]; 
+        
+        targetElements.forEach(el => {
+            if (wasOpen) { 
+                el.classList.remove('gap-4', 'justify-start');
+                el.classList.add('justify-center');
+            } else { 
+                el.classList.remove('justify-center');
+                el.classList.add('gap-4', 'justify-start');
+            }
+        });
+
+        setTimeout(() => {
+             Object.values(state.charts).forEach(chart => chart.resize());
+        }, 300);
+    });
+
+    navLinks.forEach(link => {
+        link.addEventListener('click', (e) => {
+            e.preventDefault();
+            const pageId = link.dataset.page;
+            navigateTo(pageId);
+        });
+    });
+
+    backToProjectsBtn.addEventListener('click', () => navigateTo('projects'));
+
+    function navigateTo(pageId) {
+        state.currentPage = pageId;
+        
+        pages.forEach(page => {
+            // Garante que todas as páginas, incluindo a de detalhes, sejam controladas
+            page.classList.toggle('hidden', page.id !== `page-${pageId}` && page.id !== `page-project-details`);
+        });
+        
+        // Se estiver voltando para a lista de projetos, garante que a de detalhes seja escondida
+        if (pageId !== 'project-details') {
+            document.getElementById('page-project-details').classList.add('hidden');
+        }
+
+        navLinks.forEach(link => {
+            const isActive = link.dataset.page === pageId;
+            link.classList.toggle('bg-slate-700/50', isActive);
+            link.classList.toggle('text-white', isActive);
+            link.classList.toggle('text-slate-400', !isActive);
+        });
+
+        if (pageId === 'dashboard') updateDashboard();
+        if (pageId === 'projects') updateProjectsList();
+    }
+    
+    function navigateToProjectDetails(projectId) {
+        const project = mockProjects.find(p => p.id === projectId);
+        if (!project) return console.error('Projeto não encontrado!');
+
+        // 1. Alterna a visualização para a página de detalhes
+        pages.forEach(page => page.classList.add('hidden'));
+        document.getElementById('page-project-details').classList.remove('hidden');
+
+        // 2. Atualiza o cabeçalho
+        document.getElementById('project-details-title').textContent = `Detalhes do Projeto: ${project.name}`;
+        document.getElementById('project-details-client').textContent = `Cliente: ${project.client}`;
+
+        // 3. Atualiza as métricas (usando operadores de encadeamento opcionais para segurança)
+        const metrics = project.metrics || {};
+        document.getElementById('metric-total-tests').textContent = metrics.totalTests || 'N/A';
+        document.getElementById('metric-bugs-found').textContent = metrics.bugsFound || 'N/A';
+        document.getElementById('metric-coverage').textContent = metrics.coverage || 'N/A';
+        
+        const statusEl = document.getElementById('metric-status');
+        statusEl.textContent = project.status;
+        const statusColors = { 'Em Execução': 'text-cyan-400', 'Concluído': 'text-green-400', 'Pausado': 'text-yellow-400', 'Aguardando Início': 'text-purple-400' };
+        statusEl.className = `text-3xl font-bold mt-1 ${statusColors[project.status] || 'text-white'}`;
+
+
+        // 4. Renderiza Gráficos Específicos
+        renderProjectPerformanceChart(project.performance);
+        renderProjectBugSeverityChart(project.bugSeverity);
+
+        // 5. Atualiza a equipe
+        renderProjectTeam(project.team);
+
+        // 6. Renderiza a Lista de Bugs
+        renderBugList(project.bugList);
+    }
+
+    // --- DATA PROCESSING & RENDERING ---
+    function updateDashboard() {
+        // Metrics
+        const total = mockProjects.length;
+        const active = mockProjects.filter(p => p.status === 'Em Execução').length;
+        const completed = mockProjects.filter(p => p.status === 'Concluído').length;
+        const pending = mockProjects.filter(p => p.status === 'Aguardando Início').length;
+        
+        document.getElementById('total-projects-metric').textContent = total;
+        document.getElementById('active-projects-metric').textContent = active;
+        document.getElementById('completed-projects-metric').textContent = completed;
+        document.getElementById('pending-projects-metric').textContent = pending;
+
+        // Charts
+        renderProjectsByStatusChart(active, completed, pending, mockProjects.filter(p => p.status === 'Pausado').length);
+        renderProjectsByTypeChart();
+        
+        // Calendar
+        renderCalendar();
+    }
+
+    function updateProjectsList() {
+        const tableBody = document.getElementById('projects-table-body');
+        tableBody.innerHTML = '';
+        mockProjects.forEach(p => {
+            const statusColors = {
+                'Em Execução': 'text-cyan-400', 'Concluído': 'text-green-400', 'Pausado': 'text-yellow-400', 'Aguardando Início': 'text-purple-400'
+            };
+            
+            const rowEl = document.createElement('tr');
+            rowEl.className = 'border-b border-slate-800 hover:bg-slate-800/50 cursor-pointer transition-colors';
+            rowEl.dataset.projectId = p.id;
+            
+            rowEl.innerHTML = `
+                <td class="p-4 font-semibold">${p.name}</td>
+                <td class="p-4 text-slate-400">${p.client}</td>
+                <td class="p-4"><span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColors[p.status]} bg-opacity-20 ${statusColors[p.status].replace('text','bg')}">${p.status}</span></td>
+                <td class="p-4 text-slate-400">${dayjs(p.startDate).format('DD/MM/YYYY')}</td>
+                <td class="p-4 text-slate-400">${dayjs(p.endDate).format('DD/MM/YYYY')}</td>
+            `;
+
+            // Adiciona o listener de clique para a navegação de detalhes
+            rowEl.addEventListener('click', () => navigateToProjectDetails(p.id));
+
+            tableBody.appendChild(rowEl);
+        });
+    }
+
+    function renderProjectTeam(team) {
+        const teamList = document.getElementById('project-team-list');
+        teamList.innerHTML = '';
+
+        if (!team || team.length === 0) {
+            teamList.innerHTML = '<p class="text-slate-500 p-4">Nenhum membro de equipe atribuído.</p>';
+            return;
+        }
+
+        team.forEach(member => {
+            const memberEl = `
+                <div class="flex items-center gap-3 bg-slate-800 p-3 rounded-lg border border-slate-700">
+                    <img class="h-8 w-8 rounded-full object-cover" src="https://placehold.co/100x100/1e293b/00c6ff?text=${member.name.split(' ')[0][0]}" alt="${member.name}">
+                    <div>
+                        <p class="font-semibold text-sm">${member.name}</p>
+                        <p class="text-xs text-cyan-400">${member.role}</p>
+                    </div>
+                </div>
+            `;
+            teamList.innerHTML += memberEl;
+        });
+    }
+
+    // --- FUNÇÕES DE COLAPSO E RENDERIZAÇÃO DE BUGS (NOVAS) ---
+    function toggleBugListSection(event) {
+        const header = event.currentTarget;
+        const targetId = header.dataset.targetId;
+        const iconId = header.dataset.iconId;
+        
+        const content = document.getElementById(targetId);
+        const icon = document.getElementById(iconId);
+
+        if (content && icon) {
+            content.classList.toggle('hidden');
+            // Gira o ícone: rotate-0 (para baixo) = aberto, rotate-180 (para cima) = fechado
+            icon.classList.toggle('rotate-180');
+        }
+    }
+
+    function attachCollapsibleListeners() {
+        document.querySelectorAll('.bug-list-header').forEach(header => {
+            header.removeEventListener('click', toggleBugListSection);
+            header.addEventListener('click', toggleBugListSection);
+        });
+    }
+
+    function renderBugList(bugList) {
+        const bugListContainer = document.getElementById('project-bug-list');
+        bugListContainer.innerHTML = '';
+
+        if (!bugList || bugList.length === 0) {
+            bugListContainer.innerHTML = '<p class="text-slate-500 p-4">Nenhuma anomalia registrada para este projeto.</p>';
+            return;
+        }
+
+        // 1. Agrupar bugs por severidade
+        const groupedBugs = bugList.reduce((acc, bug) => {
+            (acc[bug.severity] = acc[bug.severity] || []).push(bug);
+            return acc;
+        }, {});
+
+        // 2. Definir a ordem e cores de severidade
+        const severityOrder = { 'Crítico': 1, 'Alto': 2, 'Médio': 3, 'Baixo': 4 };
+        const severityColors = {
+            'Crítico': { bg: 'bg-red-900/50', text: 'text-red-400', border: 'border-red-600' },
+            'Alto': { bg: 'bg-orange-900/50', text: 'text-orange-400', border: 'border-orange-600' },
+            'Médio': { bg: 'bg-yellow-900/50', text: 'text-yellow-400', border: 'border-yellow-600' },
+            'Baixo': { bg: 'bg-green-900/50', text: 'text-green-400', border: 'border-green-600' },
+        };
+        const orderedSeverities = Object.keys(groupedBugs).sort((a, b) => severityOrder[a] - severityOrder[b]);
+
+        // 3. Renderizar cada grupo colapsável
+        orderedSeverities.forEach(severity => {
+            const bugs = groupedBugs[severity].sort((a, b) => dayjs(b.dateFound) - dayjs(a.dateFound)); // Sort by date desc
+            const colorClass = severityColors[severity];
+            
+            // Cria um ID limpo para o colapso
+            const severityId = severity.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, '-'); 
+            
+            // Define o estado inicial: Crítico e Alto abertos por padrão
+            const isDefaultOpen = severity === 'Crítico' || severity === 'Alto';
+            const hiddenClass = isDefaultOpen ? '' : 'hidden';
+
+            // --- Header/Button Colapsável ---
+            const groupHeader = `
+                <button type="button" 
+                        class="bug-list-header ${colorClass.bg} p-3 mt-4 rounded-lg font-semibold text-lg ${colorClass.text} border ${colorClass.border} w-full text-left transition duration-150 ease-in-out hover:bg-opacity-70"
+                        data-target-id="content-${severityId}"
+                        data-icon-id="icon-${severityId}">
+                    <div class="flex justify-between items-center">
+                        <span>${severity} (${bugs.length} anomalias)</span>
+                        <svg id="icon-${severityId}" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-300 ${isDefaultOpen ? 'rotate-0' : 'rotate-180'}" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                        </svg>
+                    </div>
+                </button>
+            `;
+
+            // --- Conteúdo Colapsável (Tabela de Bugs) ---
+            let tableHtml = `
+                <div id="content-${severityId}" class="bug-list-content ${hiddenClass} overflow-x-auto border-x border-b border-slate-700 rounded-b-lg">
+                    <table class="w-full text-left">
+                        <thead>
+                            <tr class="text-xs text-slate-400 border-b border-slate-700">
+                                <th class="p-3 w-20">ID</th>
+                                <th class="p-3">Título</th>
+                                <th class="p-3 w-32">Bateria de Testes</th>
+                                <th class="p-3 w-32">Módulo Afetado</th>
+                                <th class="p-3 w-32">Descoberto em</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+            `;
+
+            bugs.forEach(bug => {
+                
+                // Mapeamento de cor para a coluna "Bateria de Testes" para destaque
+                const testBatchColor = bug.testBatch.includes('Performance') || bug.testBatch.includes('Stress') ? 'text-purple-400' 
+                                  : bug.testBatch.includes('Segurança') ? 'text-red-400' 
+                                  : 'text-cyan-400';
+                                  
+                tableHtml += `
+                    <tr class="border-b border-slate-800 hover:bg-slate-800/50 transition-colors cursor-pointer text-sm">
+                        <td class="p-3 font-mono text-xs">${bug.id}</td>
+                        <td class="p-3 font-medium">${bug.title}</td>
+                        <td class="p-3 font-semibold ${testBatchColor}">${bug.testBatch}</td>
+                        <td class="p-3 text-slate-300">${bug.moduleAffected}</td>
+                        <td class="p-3 text-slate-400 text-xs">${dayjs(bug.dateFound).format('DD/MM/YYYY')}</td>
+                    </tr>
+                `;
+            });
+
+            tableHtml += `</tbody></table></div>`;
+            
+            const groupContainer = document.createElement('div');
+            groupContainer.className = 'mb-4'; 
+            groupContainer.innerHTML = groupHeader + tableHtml;
+            bugListContainer.appendChild(groupContainer);
+        });
+        
+        // Adiciona os listeners de clique para as seções colapsáveis
+        attachCollapsibleListeners();
+    }
+
+
+    // --- CHARTS (Project Specific) ---
+    
+    function renderProjectPerformanceChart(performanceData) {
+        const ctx = document.getElementById('projectPerformanceChart').getContext('2d');
+        if (state.charts.projectPerformance) state.charts.projectPerformance.destroy();
+        
+        const labels = performanceData ? performanceData.map(d => d.month) : [];
+        const data = performanceData ? performanceData.map(d => d.speed) : [];
+
+        state.charts.projectPerformance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Tempo Médio (s)',
+                    data: data,
+                    borderColor: '#00c6ff', // Primary accent color
+                    backgroundColor: 'rgba(0, 198, 255, 0.1)',
+                    tension: 0.4,
+                    fill: true,
+                    pointBackgroundColor: '#00c6ff',
+                    borderWidth: 3
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        grid: { color: '#334155' },
+                        ticks: { color: '#94a3b8' }
+                    },
+                    x: {
+                        grid: { display: false },
+                        ticks: { color: '#e2e8f0' }
+                    }
+                }
+            }
+        });
+    }
+
+    function renderProjectBugSeverityChart(bugSeverity) {
+        const ctx = document.getElementById('projectBugSeverityChart').getContext('2d');
+        if (state.charts.projectBugSeverity) state.charts.projectBugSeverity.destroy();
+        
+        const labels = ['Crítico', 'Alto', 'Médio', 'Baixo'];
+        const data = bugSeverity ? [bugSeverity.critical, bugSeverity.high, bugSeverity.medium, bugSeverity.low] : [0, 0, 0, 0];
+        
+        state.charts.projectBugSeverity = new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: labels,
+                datasets: [{
+                    data: data,
+                    backgroundColor: ['#ef4444', '#f97316', '#facc15', '#22c55e'], // Red, Orange, Yellow, Green
+                    borderColor: '#1e293b',
+                    borderWidth: 4,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        position: 'right',
+                        labels: { color: '#e2e8f0' }
+                    }
+                }
+            }
+        });
+    }
+
+    // --- CHARTS (Dashboard Specific) ---
+    function renderProjectsByStatusChart(active, completed, pending, paused) {
+        const ctx = document.getElementById('projectsByStatusChart').getContext('2d');
+        if (state.charts.status) state.charts.status.destroy();
+        state.charts.status = new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: ['Em Execução', 'Concluído', 'Aguardando Início', 'Pausado'],
+                datasets: [{
+                    data: [active, completed, pending, paused],
+                    backgroundColor: ['#00c6ff', '#4ade80', '#a78bfa', '#facc15'],
+                    borderColor: '#1e293b',
+                    borderWidth: 4,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        position: 'right',
+                        labels: { color: '#e2e8f0' }
+                    }
+                }
+            }
+        });
+    }
+    
+    function renderProjectsByTypeChart() {
+        const ctx = document.getElementById('projectsByTypeChart').getContext('2d');
+        const planCounts = mockProjects.reduce((acc, p) => {
+            acc[p.plan] = (acc[p.plan] || 0) + 1;
+            return acc;
+        }, {});
+
+        if (state.charts.type) state.charts.type.destroy();
+        state.charts.type = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: Object.keys(planCounts),
+                datasets: [{
+                    label: 'Nº de Projetos',
+                    data: Object.values(planCounts),
+                    backgroundColor: ['#4ade80', '#facc15', '#a78bfa'],
+                    borderRadius: 4,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                indexAxis: 'y',
+                plugins: {
+                    legend: { display: false }
+                },
+                scales: {
+                    x: {
+                        grid: { color: '#334155' },
+                        ticks: { color: '#94a3b8', stepSize: 1 }
+                    },
+                    y: {
+                        grid: { display: false },
+                        ticks: { color: '#e2e8f0' }
+                    }
+                }
+            }
+        });
+    }
+
+    // --- CALENDAR (Atualizado com visão semanal e nomes de projetos) ---
+    function renderCalendar() {
+        // remove tooltip flutuante antigo (evita bloqueio após troca de mês/visão)
+        if (tooltipEl) {
+            tooltipEl.remove();
+            tooltipEl = null;
+        }
+
+        calendarGrid.innerHTML = '';
+        const isMonthView = state.calendarView === 'month';
+
+        // Ajusta altura das linhas do grid conforme a view para evitar scroll vertical na semana
+        calendarGrid.style.gridAutoRows = isMonthView ? 'minmax(64px, auto)' : 'minmax(220px, auto)';
+
+        // Atualiza o título
+        if (isMonthView) {
+            calendarTitle.textContent = state.currentDate.format('MMMM YYYY');
+        } else {
+            const startOfWeek = state.currentDate.startOf('week');
+            const endOfWeek = state.currentDate.endOf('week');
+            calendarTitle.textContent = `${startOfWeek.format('DD MMM')} - ${endOfWeek.format('DD MMM YYYY')}`;
+        }
+
+        toggleViewBtn.textContent = isMonthView ? 'Semanal' : 'Mensal';
+
+        // Day of week headers
+        ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].forEach(day => {
+            calendarGrid.innerHTML += `<div class="text-center font-semibold text-xs text-slate-500 p-2">${day}</div>`;
+        });
+
+        let startDate, endDate, daysToRender;
+
+        if (isMonthView) {
+            startDate = state.currentDate.startOf('month');
+            endDate = state.currentDate.endOf('month');
+            daysToRender = endDate.date();
+            const startDayOfWeek = startDate.day();
+
+            // Blank days no início do mês
+            for (let i = 0; i < startDayOfWeek; i++) {
+                calendarGrid.innerHTML += '<div></div>';
+            }
+        } else {
+            // Visão semanal: Sempre 7 dias, sem blanks
+            startDate = state.currentDate.startOf('week');
+            endDate = state.currentDate.endOf('week');
+            daysToRender = 7;
+        }
+
+        const eventColors = {
+            'Pacote Fechado': 'bg-green-500',
+            'Projeto Fechado': 'bg-yellow-500',
+            'Contrato por Hora': 'bg-purple-500',
+        };
+
+        // Renderiza os dias
+        for (let i = 0; i < daysToRender; i++) {
+            const currentDate = startDate.add(i, 'day');
+            const isToday = currentDate.isSame(dayjs(), 'day');
+            
+            const projectsOnDay = mockProjects.filter(p => {
+                return currentDate.isBetween(p.startDate, p.endDate, 'day', '[]');
+            });
+            
+            let eventsHtml = '';
+            projectsOnDay.forEach(p => {
+                const colorClass = eventColors[p.plan] || 'bg-gray-500';
+                const projectName = p.name; // Nome completo
+                
+                let nameHtml = '';
+                // mostrar o nome em linha separada na visão semanal, permitindo quebra
+                if (!isMonthView) {
+                    nameHtml = `<span class="project-name">${escapeHtml(projectName)}</span>`;
+                }
+                
+                // agora usamos data-attribute e não injetamos o tooltip dentro do dia
+                eventsHtml += `
+                    <div class="project-event relative ${colorClass} text-slate-900 hover:text-white hover:bg-opacity-80"
+                         data-project-name="${escapeHtml(projectName)}">
+                        <span class="project-event-dot ${colorClass}"></span>
+                        ${nameHtml}
+                    </div>
+                `;
+            });
+
+            const dayClass = isMonthView ? 'calendar-day h-16' : 'calendar-day-weekly h-32';
+            const eventsContainerClass = isMonthView
+                ? 'flex flex-row flex-wrap gap-1 items-center'
+                : 'flex flex-col items-start gap-1 events-container max-w-full min-w-0';
+ 
+            // apenas na view mensal permitimos scroll vertical; na semanal deixamos overflow visível
+            const dayOverflowClass = isMonthView ? 'overflow-y-auto' : 'overflow-visible';
+
+            const dayEl = `
+                <div class="relative text-center p-2 ${dayClass} border border-transparent rounded-lg ${isToday ? 'bg-slate-700' : ''} hover:border-cyan-500/50 ${dayOverflowClass} min-w-0">
+                     <span class="${isToday ? 'text-cyan-400 font-bold' : ''}">${currentDate.date()}</span>
+                     <div class="${eventsContainerClass} mt-1">
+                         ${eventsHtml}
+                     </div>
+                 </div>
+             `;
+             calendarGrid.innerHTML += dayEl;
+        }
+
+        // --- TOOLTIP BEHAVIOR: cria tooltip flutuante anexado ao body ---
+        // remove listeners antigos (se houver)
+        document.querySelectorAll('.project-event').forEach(el => {
+            el.removeEventListener('mouseenter', onProjectHoverEnter);
+            el.removeEventListener('mouseleave', onProjectHoverLeave);
+            el.addEventListener('mouseenter', onProjectHoverEnter);
+            el.addEventListener('mouseleave', onProjectHoverLeave);
+        });
+    }
+
+    // Helper: cria / posiciona / remove tooltip flutuante
+    function onProjectHoverEnter(e) {
+        const target = e.currentTarget;
+        const name = target.dataset.projectName || '';
+        if (!name) return;
+        if (!tooltipEl) {
+            tooltipEl = document.createElement('div');
+            tooltipEl.className = 'calendar-tooltip-floating';
+            document.body.appendChild(tooltipEl);
+        }
+        tooltipEl.textContent = name;
+
+        // calcula posição acima do elemento (ou abaixo se perto do topo)
+        const rect = target.getBoundingClientRect();
+        const tooltipRectApprox = { width: 200, height: 36 }; // fallback
+        // tenta medir depois de inserir para obter tamanho correto
+        tooltipEl.style.left = '0px';
+        tooltipEl.style.top = '0px';
+        tooltipEl.classList.remove('show');
+
+        // força render para medir
+        requestAnimationFrame(() => {
+            const measured = tooltipEl.getBoundingClientRect();
+            const tw = measured.width || tooltipRectApprox.width;
+            const th = measured.height || tooltipRectApprox.height;
+
+            // preferir posicionar acima do ponto
+            let left = rect.left + rect.width / 2 - tw / 2;
+            left = Math.max(6, Math.min(left, window.innerWidth - tw - 6));
+
+            let top = rect.top - th - 8;
+            // se não couber acima, posiciona abaixo
+            if (top < 6) top = rect.bottom + 8;
+
+            tooltipEl.style.left = `${Math.round(left)}px`;
+            tooltipEl.style.top = `${Math.round(top)}px`;
+            tooltipEl.classList.add('show');
+        });
+    }
+
+    function onProjectHoverLeave() {
+        if (!tooltipEl) return;
+        tooltipEl.classList.remove('show');
+        // remove após transição
+        setTimeout(() => {
+            if (tooltipEl && !tooltipEl.classList.contains('show')) {
+                tooltipEl.remove();
+                tooltipEl = null;
+            }
+        }, 150);
+    }
+
+    // small util to escape attribute injection
+    function escapeHtml(str) {
+        return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // --- INITIALIZATION ---
+    navigateTo('dashboard');
+});
+</script>
+
+</body>
+</html>

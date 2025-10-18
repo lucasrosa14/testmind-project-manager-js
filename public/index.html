@@ -327,12 +327,18 @@
             <!-- Calendar -->
             <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
                 <div id="calendar-header" class="flex justify-between items-center mb-4">
-                    <button id="prev-period" class="p-2 rounded-md hover:bg-slate-700">&lt;</button>
+                    <div class="flex items-center gap-2">
+                        <button id="prev-period" class="p-2 rounded-md hover:bg-slate-700">&lt;</button>
+                        <button id="today-btn" class="p-2 rounded-md hover:bg-slate-700 bg-slate-800 text-sm">Hoje</button>
+                        <button id="next-period" class="p-2 rounded-md hover:bg-slate-700">&gt;</button>
+                    </div>
                     <h2 id="calendar-title" class="text-xl font-semibold"></h2>
-                    <button id="next-period" class="p-2 rounded-md hover:bg-slate-700">&gt;</button>
                     <button id="toggle-view"
                         class="ml-4 px-3 py-1 rounded-md bg-slate-700 text-white text-sm">Semanal</button>
                 </div>
+
+                <!-- Weekday headers are rendered separadamente para não herdar a altura das linhas do grid -->
+                <div id="calendar-weekdays" class="grid grid-cols-7 gap-1 mb-1" aria-hidden="true"></div>
                 <div id="calendar-grid" class="grid grid-cols-7 gap-1">
                     <!-- Calendar will be generated here -->
                 </div>
@@ -470,6 +476,7 @@
             const prevPeriod = document.getElementById('prev-period');
             const nextPeriod = document.getElementById('next-period');
             const toggleViewBtn = document.getElementById('toggle-view');
+            const todayBtn = document.getElementById('today-btn');
 
             let tooltipEl = null;
             let projectsCache = []; // Armazena os projetos para uso no calendário
@@ -520,6 +527,12 @@
                 renderCalendar(projectsCache);
             });
 
+            // Voltar para o dia atual
+            todayBtn.addEventListener('click', () => {
+                state.currentDate = dayjs();
+                renderCalendar(projectsCache);
+            });
+
             function navigateTo(page) {
                 state.currentPage = page;
                 navLinks.forEach(l => l.classList.remove('bg-slate-700/50', 'text-white'));
@@ -567,31 +580,152 @@
                 pages.forEach(page => page.classList.add('hidden'));
                 document.getElementById('page-project-details').classList.remove('hidden');
 
-                document.getElementById('project-details-title').textContent = `Detalhes do Projeto: ${project.name}`;
-                document.getElementById('project-details-client').textContent = `Cliente: ${project.client}`;
+                // Normalizar campos básicos do projeto
+                const projectName = pick(project, 'name', 'nome') || project.name || '—';
+                const projectClient = pick(project, 'client', 'cliente') || project.client || '';
 
-                document.getElementById('metric-total-tests').textContent = project.total_tests || 'N/A';
-                document.getElementById('metric-bugs-found').textContent = project.bugs_found || 'N/A';
-                document.getElementById('metric-coverage').textContent = project.coverage || 'N/A';
+                document.getElementById('project-details-title').textContent = `Detalhes do Projeto: ${projectName}`;
+                document.getElementById('project-details-client').textContent = `Cliente: ${projectClient}`;
 
+                // Total de testes / cobertura: mantemos fallback para campos existentes
+                document.getElementById('metric-total-tests').textContent = pick(project, 'total_tests', 'totalTests', 'tests_total') ?? 'N/A';
+                document.getElementById('metric-coverage').textContent = pick(project, 'coverage', 'cobertura') ?? 'N/A';
+
+                // Recuperar lista de bugs a partir de variações possíveis
+                const rawBugList = pick(project, 'bugList', 'bugs', 'anomalias', 'bug_list', 'issues') || [];
+
+                // helper: tenta extrair severidade de vários campos possíveis (inclui campos aninhados)
+                function extractSeverityFromBug(b) {
+                    if (!b) return '';
+                    const candidates = [
+                        pick(b, 'severity', 'sev', 'nivel', 'severity_level', 'priority', 'priority_level', 'level', 'severityLevel'),
+                        // campos aninhados comuns
+                        b.severity?.level ?? b.severity?.value ?? b.priority?.level ?? b.priority?.value,
+                        // strings/labels
+                        pick(b, 'severityLabel', 'label', 'nome')
+                    ];
+                    for (const c of candidates) {
+                        if (c !== undefined && c !== null && c !== '') return c;
+                    }
+                    return '';
+                }
+
+                // Normaliza cada bug para forma esperada (inclui severidade extraída)
+                const normalizedBugs = (rawBugList || []).map(b => {
+                    const sev = extractSeverityFromBug(b);
+                    return {
+                        id: pick(b, 'id', 'bug_id', '_id') ?? '',
+                        title: pick(b, 'title', 'titulo', 'name') ?? 'Sem título',
+                        test_batch: pick(b, 'test_batch', 'bateria', 'testBatch') ?? '-',
+                        module_affected: pick(b, 'module_affected', 'module', 'modulo') ?? '-',
+                        date_found: pick(b, 'date_found', 'found_at', 'date') || pick(b, 'created_at', 'createdAt') || null,
+                        // armazena o valor cru e o normalizado
+                        severity_raw: sev,
+                        severity: normalizeSeverityBug(sev)
+                    };
+                });
+
+                // Atualiza métrica de bugs com contagem real da tabela
+                document.getElementById('metric-bugs-found').textContent = normalizedBugs.length;
+
+                // Atualiza status visual do projeto (mantém comportamento anterior se existir)
                 const statusEl = document.getElementById('metric-status');
-                statusEl.textContent = project.status;
+                statusEl.textContent = project.status ?? '';
                 const statusColors = { 'Em Execução': 'text-cyan-400', 'Concluído': 'text-green-400', 'Pausado': 'text-yellow-400', 'Aguardando Início': 'text-purple-400' };
                 statusEl.className = `text-3xl font-bold mt-1 ${statusColors[project.status] || 'text-white'}`;
 
-                renderProjectPerformanceChart(project.performance);
-                renderProjectBugSeverityChart(project.bug_severity);
+                // Performance chart (mesma entrada)
+                renderProjectPerformanceChart(pick(project, 'performance', 'performanceData') || []);
 
-                renderProjectTeam(project.team);
+                // Calcula severidade a partir da lista de bugs (usa campo já normalizado)
+                const severityCounts = normalizedBugs.reduce((acc, b) => {
+                    const s = b.severity || 'Baixo';
+                    if (s === 'Crítico') acc.critical++;
+                    else if (s === 'Alto') acc.high++;
+                    else if (s === 'Médio') acc.medium++;
+                    else acc.low++;
+                    return acc;
+                }, { critical: 0, high: 0, medium: 0, low: 0 });
 
-                renderBugList(project.bugList);
+                renderProjectBugSeverityChart(severityCounts);
+
+                // Renderiza equipe e lista de bugs normalizada
+                renderProjectTeam(pick(project, 'team', 'equipe') || pick(project, 'members', 'teamMembers') || []);
+                renderBugList(normalizedBugs);
             }
 
             // --- DATA PROCESSING & RENDERING ---
+            // Helper: pega primeiro campo disponível entre variações (ex: start_date / startDate)
+            function pick(p, ...names) {
+                for (const n of names) if (p[n] !== undefined && p[n] !== null) return p[n];
+                return undefined;
+            }
+
+            // Normaliza status para os rótulos usados na UI
+            function normalizeStatus(raw) {
+                if (!raw) return '';
+                const s = raw.toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+                const map = {
+                    'em execucao': 'Em Execução',
+                    'em execuçao': 'Em Execução',
+                    'em execução': 'Em Execução',
+                    'executando': 'Em Execução',
+                    'in progress': 'Em Execução',
+                    'concluido': 'Concluído',
+                    'concluído': 'Concluído',
+                    'concluded': 'Concluído',
+                    'pausado': 'Pausado',
+                    'paused': 'Pausado',
+                    'aguardando inicio': 'Aguardando Início',
+                    'aguardando início': 'Aguardando Início',
+                    'pending': 'Aguardando Início'
+                };
+                return map[s] || raw;
+            }
+
+            // Normaliza severidade de bug para os rótulos usados pela UI
+            function normalizeSeverityBug(raw) {
+                if (raw === undefined || raw === null || raw === '') return 'Baixo';
+
+                // Se for número, mapear para nível (ajuste conforme sua convenção)
+                if (typeof raw === 'number') {
+                    // exemplo: 4-5 => Crítico, 3 => Alto, 2 => Médio, 1 => Baixo
+                    if (raw >= 4) return 'Crítico';
+                    if (raw === 3) return 'Alto';
+                    if (raw === 2) return 'Médio';
+                    return 'Baixo';
+                }
+
+                // Se for objeto com field level/value
+                if (typeof raw === 'object') {
+                    const v = raw.level ?? raw.value ?? raw.severity ?? raw.nome ?? '';
+                    return normalizeSeverityBug(v);
+                }
+
+                const s = String(raw).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+                if (s.includes('crit') || s.includes('critico') || s.includes('critical')) return 'Crítico';
+                if (s.includes('alto') || s.includes('high')) return 'Alto';
+                if (s.includes('med') || s.includes('medium')) return 'Médio';
+                return 'Baixo';
+            }
+
             async function updateDashboard() {
                 projectsCache = await fetchProjects(); // Armazena os projetos
 
-                // Metrics
+                // Normaliza os projetos (garante campos previsíveis)
+                projectsCache = projectsCache.map(p => {
+                    return {
+                        ...p,
+                        name: pick(p, 'name', 'nome') || '—',
+                        client: pick(p, 'client', 'cliente') || '',
+                        plan: pick(p, 'plan', 'plano', 'type') || 'Desconhecido',
+                        start_date: pick(p, 'start_date', 'startDate', 'start') || null,
+                        end_date: pick(p, 'end_date', 'endDate', 'end') || null,
+                        status: normalizeStatus(p.status || p.estado || p.situacao)
+                    };
+                });
+
+                // Metrics (usa status normalizado)
                 const total = projectsCache.length;
                 const active = projectsCache.filter(p => p.status === 'Em Execução').length;
                 const completed = projectsCache.filter(p => p.status === 'Concluído').length;
@@ -612,26 +746,40 @@
 
             async function updateProjectsList() {
                 const projects = await fetchProjects();
+                // atualiza cache local também
+                projectsCache = projects.map(p => ({
+                    ...p,
+                    name: pick(p, 'name', 'nome') || '—',
+                    client: pick(p, 'client', 'cliente') || '',
+                    start_date: pick(p, 'start_date', 'startDate', 'start') || null,
+                    end_date: pick(p, 'end_date', 'endDate', 'end') || null,
+                    status: normalizeStatus(p.status || p.estado || p.situacao),
+                    plan: pick(p, 'plan', 'plano', 'type') || 'Desconhecido'
+                }));
+
                 const tableBody = document.getElementById('projects-table-body');
                 tableBody.innerHTML = '';
-                projects.forEach(p => {
+                projectsCache.forEach(p => {
                     const statusColors = {
-                        'Em Execução': 'text-cyan-400', 'Concluído': 'text-green-400', 'Pausado': 'text-yellow-400', 'Aguardando Início': 'text-purple-400'
+                        'Em Execução': 'text-cyan-400',
+                        'Concluído': 'text-green-400',
+                        'Pausado': 'text-yellow-400',
+                        'Aguardando Início': 'text-purple-400'
                     };
 
                     const rowEl = document.createElement('tr');
                     rowEl.className = 'border-b border-slate-800 hover:bg-slate-800/50 cursor-pointer transition-colors';
-                    rowEl.dataset.projectId = p.id;
+                    rowEl.dataset.projectId = p.id ?? p._id ?? '';
 
                     rowEl.innerHTML = `
-                <td class="p-4 font-semibold">${p.name}</td>
-                <td class="p-4 text-slate-400">${p.client}</td>
-                <td class="p-4"><span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColors[p.status]} bg-opacity-20 ${statusColors[p.status].replace('text', 'bg')}">${p.status}</span></td>
-                <td class="p-4 text-slate-400">${dayjs(p.start_date).format('DD/MM/YYYY')}</td>
-                <td class="p-4 text-slate-400">${dayjs(p.end_date).format('DD/MM/YYYY')}</td>
+                <td class="p-4 font-semibold">${escapeHtml(p.name)}</td>
+                <td class="p-4 text-slate-400">${escapeHtml(p.client)}</td>
+                <td class="p-4"><span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColors[p.status] || 'text-white'} bg-opacity-20 ${ (statusColors[p.status] || 'text-white').replace('text', 'bg') }">${escapeHtml(p.status)}</span></td>
+                <td class="p-4 text-slate-400">${p.start_date ? dayjs(p.start_date).format('DD/MM/YYYY') : '–'}</td>
+                <td class="p-4 text-slate-400">${p.end_date ? dayjs(p.end_date).format('DD/MM/YYYY') : '–'}</td>
             `;
 
-                    rowEl.addEventListener('click', () => navigateToProjectDetails(p.id));
+                    rowEl.addEventListener('click', () => navigateToProjectDetails(p.id ?? p._id ?? ''));
 
                     tableBody.appendChild(rowEl);
                 });
@@ -647,12 +795,23 @@
                 }
 
                 team.forEach(member => {
+                    // suporta: string (nome), objeto com variações de campos (name, nome, fullName), e role/cargo
+                    let name = '';
+                    let role = '';
+                    if (typeof member === 'string') {
+                        name = member;
+                    } else {
+                        name = pick(member, 'name', 'nome', 'fullName') || member.name || member.full_name || '—';
+                        role = pick(member, 'role', 'cargo', 'position') || member.role || '';
+                    }
+                    const initial = (name && name.split && name.split(' ')[0] && name.split(' ')[0][0]) ? escapeHtml(name.split(' ')[0][0]) : 'U';
+
                     const memberEl = `
                 <div class="flex items-center gap-3 bg-slate-800 p-3 rounded-lg border border-slate-700">
-                    <img class="h-8 w-8 rounded-full object-cover" src="https://placehold.co/100x100/1e293b/00c6ff?text=${member.name.split(' ')[0][0]}" alt="${member.name}">
+                    <div class="h-8 w-8 rounded-full bg-slate-700 text-white flex items-center justify-center font-semibold">${initial}</div>
                     <div>
-                        <p class="font-semibold text-sm">${member.name}</p>
-                        <p class="text-xs text-cyan-400">${member.role}</p>
+                        <p class="font-semibold text-sm">${escapeHtml(name)}</p>
+                        <p class="text-xs text-cyan-400">${escapeHtml(role || '')}</p>
                     </div>
                 </div>
             `;
@@ -660,150 +819,47 @@
                 });
             }
 
-            // --- FUNÇÕES DE COLAPSO E RENDERIZAÇÃO DE BUGS (NOVAS) ---
-            function toggleBugListSection(event) {
-                const header = event.currentTarget;
-                const targetId = header.dataset.targetId;
-                const iconId = header.dataset.iconId;
-
-                const content = document.getElementById(targetId);
-                const icon = document.getElementById(iconId);
-
-                if (content && icon) {
-                    content.classList.toggle('hidden');
-                    // Gira o ícone: rotate-0 (para baixo) = aberto, rotate-180 (para cima) = fechado
-                    icon.classList.toggle('rotate-180');
-                }
-            }
-
-            function attachCollapsibleListeners() {
-                document.querySelectorAll('.bug-list-header').forEach(header => {
-                    header.removeEventListener('click', toggleBugListSection);
-                    header.addEventListener('click', toggleBugListSection);
-                });
-            }
-
-            function renderBugList(bugList) {
-                const bugListContainer = document.getElementById('project-bug-list');
-                bugListContainer.innerHTML = '';
-
-                if (!bugList || bugList.length === 0) {
-                    bugListContainer.innerHTML = '<p class="text-slate-500 p-4">Nenhuma anomalia registrada para este projeto.</p>';
-                    return;
-                }
-
-                // 1. Agrupar bugs por severidade
-                const groupedBugs = bugList.reduce((acc, bug) => {
-                    (acc[bug.severity] = acc[bug.severity] || []).push(bug);
-                    return acc;
-                }, {});
-
-                // 2. Definir a ordem e cores de severidade
-                const severityOrder = { 'Crítico': 1, 'Alto': 2, 'Médio': 3, 'Baixo': 4 };
-                const severityColors = {
-                    'Crítico': { bg: 'bg-red-900/50', text: 'text-red-400', border: 'border-red-600' },
-                    'Alto': { bg: 'bg-orange-900/50', text: 'text-orange-400', border: 'border-orange-600' },
-                    'Médio': { bg: 'bg-yellow-900/50', text: 'text-yellow-400', border: 'border-yellow-600' },
-                    'Baixo': { bg: 'bg-green-900/50', text: 'text-green-400', border: 'border-green-600' },
-                };
-                const orderedSeverities = Object.keys(groupedBugs).sort((a, b) => severityOrder[a] - severityOrder[b]);
-
-                // 3. Renderizar cada grupo colapsável
-                orderedSeverities.forEach(severity => {
-                    const bugs = groupedBugs[severity].sort((a, b) => dayjs(b.date_found) - dayjs(a.date_found)); // Sort by date desc (ajustado para date_found)
-                    const colorClass = severityColors[severity];
-
-                    // Cria um ID limpo para o colapso
-                    const severityId = severity.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, '-');
-
-                    // Define o estado inicial: Crítico e Alto abertos por padrão
-                    const isDefaultOpen = severity === 'Crítico' || severity === 'Alto';
-                    const hiddenClass = isDefaultOpen ? '' : 'hidden';
-
-                    // --- Header/Button Colapsável ---
-                    const groupHeader = `
-                <button type="button" 
-                        class="bug-list-header ${colorClass.bg} p-3 mt-4 rounded-lg font-semibold text-lg ${colorClass.text} border ${colorClass.border} w-full text-left transition duration-150 ease-in-out hover:bg-opacity-70"
-                        data-target-id="content-${severityId}"
-                        data-icon-id="icon-${severityId}">
-                    <div class="flex justify-between items-center">
-                        <span>${severity} (${bugs.length} anomalias)</span>
-                        <svg id="icon-${severityId}" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-300 ${isDefaultOpen ? 'rotate-0' : 'rotate-180'}" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                        </svg>
-                    </div>
-                </button>
-            `;
-
-                    // --- Conteúdo Colapsável (Tabela de Bugs) ---
-                    let tableHtml = `
-                <div id="content-${severityId}" class="bug-list-content ${hiddenClass} overflow-x-auto border-x border-b border-slate-700 rounded-b-lg">
-                    <table class="w-full text-left">
-                        <thead>
-                            <tr class="text-xs text-slate-400 border-b border-slate-700">
-                                <th class="p-3 w-20">ID</th>
-                                <th class="p-3">Título</th>
-                                <th class="p-3 w-32">Bateria de Testes</th>
-                                <th class="p-3 w-32">Módulo Afetado</th>
-                                <th class="p-3 w-32">Descoberto em</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-            `;
-
-                    bugs.forEach(bug => {
-
-                        // Mapeamento de cor para a coluna "Bateria de Testes" para destaque
-                        const testBatchColor = bug.test_batch.includes('Performance') || bug.test_batch.includes('Stress') ? 'text-purple-400'
-                            : bug.test_batch.includes('Segurança') ? 'text-red-400'
-                                : 'text-cyan-400';
-
-                        tableHtml += `
-                    <tr class="border-b border-slate-800 hover:bg-slate-800/50 transition-colors cursor-pointer text-sm">
-                        <td class="p-3 font-mono text-xs">${bug.id}</td>
-                        <td class="p-3 font-medium">${bug.title}</td>
-                        <td class="p-3 font-semibold ${testBatchColor}">${bug.test_batch}</td>
-                        <td class="p-3 text-slate-300">${bug.module_affected}</td>
-                        <td class="p-3 text-slate-400 text-xs">${dayjs(bug.date_found).format('DD/MM/YYYY')}</td>
-                    </tr>
-                `;
-                    });
-
-                    tableHtml += `</tbody></table></div>`;
-
-                    const groupContainer = document.createElement('div');
-                    groupContainer.className = 'mb-4';
-                    groupContainer.innerHTML = groupHeader + tableHtml;
-                    bugListContainer.appendChild(groupContainer);
-                });
-
-                // Adiciona os listeners de clique para as seções colapsáveis
-                attachCollapsibleListeners();
-            }
-
-
-            // --- CHARTS (Project Specific) ---
-
-            function renderProjectPerformanceChart(performanceData) {
+            // Normaliza e plota o gráfico de performance do projeto (aceita array de números ou objetos {date, value})
+            function renderProjectPerformanceChart(perfData) {
                 const ctx = document.getElementById('projectPerformanceChart').getContext('2d');
                 if (state.charts.projectPerformance) state.charts.projectPerformance.destroy();
 
-                const labels = performanceData ? performanceData.map(d => d.month) : [];
-                const data = performanceData ? performanceData.map(d => d.speed) : [];
+                // Normaliza os dados
+                let labels = [];
+                let values = [];
+
+                if (!perfData || perfData.length === 0) {
+                    // cria um gráfico vazio com placeholder
+                    labels = [];
+                    values = [];
+                } else {
+                    // Se forem números simples: usa T1, T2...
+                    if (typeof perfData[0] === 'number') {
+                        values = perfData.slice();
+                        labels = values.map((_, i) => `T${i + 1}`);
+                    } else {
+                        perfData.forEach(item => {
+                            // aceita {date, value} ou {timestamp, y} ou {label, v}
+                            const v = (typeof item === 'number') ? item : (item.value ?? item.v ?? item.y ?? 0);
+                            const date = pick(item, 'date', 'timestamp', 'label') || item.date || item.label || null;
+                            values.push(Number(v) || 0);
+                            labels.push(date ? dayjs(date).format('DD/MM') : '');
+                        });
+                    }
+                }
 
                 state.charts.projectPerformance = new Chart(ctx, {
                     type: 'line',
                     data: {
                         labels: labels,
                         datasets: [{
-                            label: 'Tempo Médio (s)',
-                            data: data,
-                            borderColor: '#00c6ff', // Primary accent color
-                            backgroundColor: 'rgba(0, 198, 255, 0.1)',
-                            tension: 0.4,
-                            fill: true,
-                            pointBackgroundColor: '#00c6ff',
-                            borderWidth: 3
+                            label: 'Tempo médio de Teste (s)',
+                            data: values,
+                            borderColor: '#00c6ff',
+                            backgroundColor: 'rgba(0,198,255,0.08)',
+                            tension: 0.3,
+                            pointRadius: 3,
+                            fill: true
                         }]
                     },
                     options: {
@@ -811,34 +867,33 @@
                         maintainAspectRatio: false,
                         plugins: { legend: { display: false } },
                         scales: {
-                            y: {
-                                beginAtZero: true,
-                                grid: { color: '#334155' },
-                                ticks: { color: '#94a3b8' }
-                            },
-                            x: {
-                                grid: { display: false },
-                                ticks: { color: '#e2e8f0' }
-                            }
+                            x: { ticks: { color: '#e2e8f0' }, grid: { color: '#334155' } },
+                            y: { ticks: { color: '#e2e8f0' }, grid: { color: '#334155' } }
                         }
                     }
                 });
             }
 
+            // --- renderProjectBugSeverityChart (corrige erro de função não definida) ---
             function renderProjectBugSeverityChart(bugSeverity) {
-                const ctx = document.getElementById('projectBugSeverityChart').getContext('2d');
+                const canvasEl = document.getElementById('projectBugSeverityChart');
+                if (!canvasEl) return;
+                const ctx = canvasEl.getContext('2d');
                 if (state.charts.projectBugSeverity) state.charts.projectBugSeverity.destroy();
 
-                const labels = ['Crítico', 'Alto', 'Médio', 'Baixo'];
-                const data = bugSeverity ? [bugSeverity.critical, bugSeverity.high, bugSeverity.medium, bugSeverity.low] : [0, 0, 0, 0];
+                // aceita tanto objeto {critical, high, medium, low} quanto variações de contadores
+                const critical = Number(bugSeverity?.critical ?? bugSeverity?.criticalCount ?? 0) || 0;
+                const high = Number(bugSeverity?.high ?? bugSeverity?.highCount ?? 0) || 0;
+                const medium = Number(bugSeverity?.medium ?? bugSeverity?.mediumCount ?? 0) || 0;
+                const low = Number(bugSeverity?.low ?? bugSeverity?.lowCount ?? 0) || 0;
 
                 state.charts.projectBugSeverity = new Chart(ctx, {
                     type: 'doughnut',
                     data: {
-                        labels: labels,
+                        labels: ['Crítico', 'Alto', 'Médio', 'Baixo'],
                         datasets: [{
-                            data: data,
-                            backgroundColor: ['#ef4444', '#f97316', '#facc15', '#22c55e'], // Red, Orange, Yellow, Green
+                            data: [critical, high, medium, low],
+                            backgroundColor: ['#ef4444', '#f97316', '#facc15', '#22c55e'],
                             borderColor: '#1e293b',
                             borderWidth: 4,
                         }]
@@ -847,10 +902,7 @@
                         responsive: true,
                         maintainAspectRatio: false,
                         plugins: {
-                            legend: {
-                                position: 'right',
-                                labels: { color: '#e2e8f0' }
-                            }
+                            legend: { position: 'right', labels: { color: '#e2e8f0' } }
                         }
                     }
                 });
@@ -886,12 +938,14 @@
 
             function renderProjectsByTypeChart(projects) {
                 const ctx = document.getElementById('projectsByTypeChart').getContext('2d');
+                if (state.charts.type) state.charts.type.destroy();
+
                 const planCounts = projects.reduce((acc, p) => {
-                    acc[p.plan] = (acc[p.plan] || 0) + 1;
+                    const key = p.plan || 'Desconhecido';
+                    acc[key] = (acc[key] || 0) + 1;
                     return acc;
                 }, {});
 
-                if (state.charts.type) state.charts.type.destroy();
                 state.charts.type = new Chart(ctx, {
                     type: 'bar',
                     data: {
@@ -907,18 +961,10 @@
                         responsive: true,
                         maintainAspectRatio: false,
                         indexAxis: 'y',
-                        plugins: {
-                            legend: { display: false }
-                        },
+                        plugins: { legend: { display: false } },
                         scales: {
-                            x: {
-                                grid: { color: '#334155' },
-                                ticks: { color: '#94a3b8', stepSize: 1 }
-                            },
-                            y: {
-                                grid: { display: false },
-                                ticks: { color: '#e2e8f0' }
-                            }
+                            x: { grid: { color: '#334155' }, ticks: { color: '#94a3b8', stepSize: 1 } },
+                            y: { grid: { display: false }, ticks: { color: '#e2e8f0' } }
                         }
                     }
                 });
@@ -950,8 +996,10 @@
                 toggleViewBtn.textContent = isMonthView ? 'Semanal' : 'Mensal';
 
                 // Day of week headers
+                const weekdaysRow = document.getElementById('calendar-weekdays');
+                weekdaysRow.innerHTML = '';
                 ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].forEach(day => {
-                    calendarGrid.innerHTML += `<div class="text-center font-semibold text-xs text-slate-500 p-2">${day}</div>`;
+                    weekdaysRow.innerHTML += `<div class="text-center font-semibold text-xs text-slate-500 p-2">${day}</div>`;
                 });
 
                 let startDate, endDate, daysToRender;
@@ -985,7 +1033,9 @@
                     const isToday = currentDate.isSame(dayjs(), 'day');
 
                     const projectsOnDay = projects.filter(p => {
-                        return currentDate.isBetween(p.start_date, p.end_date, 'day', '[]');
+                        const s = pick(p, 'start_date', 'startDate', 'start');
+                        const e = pick(p, 'end_date', 'endDate', 'end');
+                        return currentDate.isBetween(s, e, 'day', '[]');
                     });
 
                     let eventsHtml = '';

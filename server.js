@@ -20,69 +20,80 @@ pool.connect((err, client, release) => {
 });
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json()); // <-- importante para ler JSON do POST
 
-// Servir arquivos estáticos do frontend (pasta 'public')
+// --- Registre rotas API ANTES de servir o SPA ---
+const apiRouter = express.Router();
+
+// helper para pegar primeiro nome disponível
+function pick(obj, ...names) {
+  for (const n of names) {
+    if (obj[n] !== undefined && obj[n] !== null) return obj[n];
+  }
+  return undefined;
+}
+
+apiRouter.post('/projects', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const name = pick(body, 'name', 'nome');
+    const client = pick(body, 'client', 'cliente');
+    const start_date = pick(body, 'start_date', 'startDate', 'start') || null;
+    const end_date = pick(body, 'end_date', 'endDate', 'end', 'finish_date') || null;
+    const plan = pick(body, 'plan', 'plano') || null;
+    const system_type = pick(body, 'system_type', 'systemType', 'type') || null;
+
+    if (!name) return res.status(400).json({ error: 'Campo "name" é obrigatório.' });
+
+    const query = `
+      INSERT INTO projects (name, client, start_date, end_date, plan, system_type)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *;
+    `;
+    const values = [name, client, start_date, end_date, plan, system_type];
+
+    const result = await pool.query(query, values);
+    const created = result.rows[0];
+
+    console.log('Project created:', created);
+    return res.status(201).json(created);
+  } catch (err) {
+    console.error('Erro ao inserir projeto:', err);
+    // se erro de coluna (schema diferente) retorna detalhe para debugging
+    return res.status(500).json({ error: 'Erro ao criar projeto', detail: err.message });
+  }
+});
+
+// <-- Adicione estas rotas GET para retornar JSON -->
+apiRouter.get('/projects', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM projects ORDER BY start_date DESC NULLS LAST, id DESC');
+    return res.json(result.rows);
+  } catch (err) {
+    console.error('Erro ao buscar projetos:', err);
+    return res.status(500).json({ error: 'Erro ao buscar projetos', detail: err.message });
+  }
+});
+
+apiRouter.get('/projects/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const result = await pool.query('SELECT * FROM projects WHERE id = $1 LIMIT 1', [id]);
+    if (!result.rows.length) return res.status(404).json({ error: 'Projeto não encontrado' });
+    return res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Erro ao buscar detalhe do projeto:', err);
+    return res.status(500).json({ error: 'Erro ao buscar detalhe', detail: err.message });
+  }
+});
+
+app.use('/api', apiRouter);
+
+// --- então sirva arquivos estáticos da SPA ---
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Suas rotas API (mantidas)
-app.get('/api/projects', async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM projects');
-    res.json(result.rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ erro: 'Erro ao buscar projetos' });
-  }
-});
-
-app.get('/api/projects/:id', async (req, res) => {
-  const { id } = req.params;
-  try {
-    const projectResult = await pool.query('SELECT * FROM projects WHERE id = $1', [id]);
-    if (projectResult.rows.length === 0) return res.status(404).json({ erro: 'Projeto não encontrado' });
-
-    const teamResult = await pool.query('SELECT name, role FROM team_members WHERE project_id = $1', [id]);
-    const bugsResult = await pool.query('SELECT bug_id AS id, title, severity, test_batch, module_affected, date_found FROM bugs WHERE project_id = $1', [id]);
-
-    const project = projectResult.rows[0];
-    project.team = teamResult.rows;
-    project.bugList = bugsResult.rows;
-
-    res.json(project);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ erro: 'Erro ao buscar detalhes do projeto' });
-  }
-});
-
-// Rotas para usuarios (mantidas)
-app.get('/api/usuarios', async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM usuarios');
-    res.json(result.rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ erro: 'Erro ao buscar dados' });
-  }
-});
-
-app.post('/api/usuarios', async (req, res) => {
-  const { nome, idade } = req.body;
-  try {
-    const result = await pool.query(
-      'INSERT INTO usuarios (nome, idade) VALUES ($1, $2) RETURNING *',
-      [nome, idade]
-    );
-    res.status(201).json(result.rows[0]);
-  } catch (err) {
-    console.error(err);
-    res.status(400).json({ erro: 'Erro ao inserir dados' });
-  }
-});
-
-// Fallback para SPA: serve index.html para qualquer rota não atendida (sem acionar path-to-regexp error)
-app.use((req, res) => {
+// --- e por último o fallback SPA (não captura /api) ---
+app.get(/^\/(?!api).*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 

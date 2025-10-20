@@ -355,24 +355,76 @@
 
         <!-- Projects Page -->
         <div id="page-projects" class="page hidden">
-            <h1 class="text-3xl font-bold text-white mb-8">Lista de Projetos</h1>
-            <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left">
-                        <thead>
-                            <tr class="border-b border-slate-700 text-sm text-slate-400">
-                                <th class="p-4">Nome do Projeto</th>
-                                <th class="p-4">Cliente</th>
-                                <th class="p-4">Status</th>
-                                <th class="p-4">Data de Início</th>
-                                <th class="p-4">Data de Fim</th>
-                            </tr>
-                        </thead>
-                        <tbody id="projects-table-body">
-                            <!-- Project rows will be injected here -->
-                        </tbody>
-                    </table>
+            <div class="flex items-center justify-between mb-8">
+                <h1 class="text-3xl font-bold text-white">Lista de Projetos</h1>
+                <div>
+                    <button id="open-new-project-btn" class="px-3 py-1 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-900 text-sm">
+                        Novo Projeto
+                    </button>
                 </div>
+            </div>
+             <div class="bg-[var(--card-dark)] p-5 rounded-lg border border-[var,--border-dark)]">
+                 <div class="overflow-x-auto">
+                     <table class="w-full text-left">
+                         <thead>
+                             <tr class="border-b border-slate-700 text-sm text-slate-400">
+                                 <th class="p-4">Nome do Projeto</th>
+                                 <th class="p-4">Cliente</th>
+                                 <th class="p-4">Status</th>
+                                 <th class="p-4">Data de Início</th>
+                                 <th class="p-4">Data de Fim</th>
+                             </tr>
+                         </thead>
+                         <tbody id="projects-table-body">
+                             <!-- Project rows will be injected here -->
+                         </tbody>
+                     </table>
+                 </div>
+             </div>
+         </div>
+        <!-- New Project Modal -->
+        <div id="new-project-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center">
+            <div class="absolute inset-0 bg-black/60"></div>
+            <div class="relative bg-[var(--card-dark)] rounded-lg p-6 w-full max-w-lg border border-[var(--border-dark)]">
+                <h2 class="text-lg font-semibold mb-4">Cadastrar Novo Projeto</h2>
+                <form id="new-project-form" class="space-y-3">
+                    <div>
+                        <label class="text-sm text-slate-400">Nome</label>
+                        <input id="new-project-name" type="text" required class="w-full mt-1 p-2 rounded bg-slate-800 border border-slate-700" />
+                    </div>
+                    <div>
+                        <label class="text-sm text-slate-400">Cliente</label>
+                        <input id="new-project-client" type="text" class="w-full mt-1 p-2 rounded bg-slate-800 border border-slate-700" />
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="text-sm text-slate-400">Data de Início</label>
+                            <input id="new-project-start_date" type="date" class="w-full mt-1 p-2 rounded bg-slate-800 border border-slate-700" />
+                        </div>
+                        <div>
+                            <label class="text-sm text-slate-400">Data de Fim</label>
+                            <input id="new-project-finish_date" type="date" class="w-full mt-1 p-2 rounded bg-slate-800 border border-slate-700" />
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="text-sm text-slate-400">Plan</label>
+                            <select id="new-project-plan" class="w-full mt-1 p-2 rounded bg-slate-800 border border-slate-700">
+                                <option>Pacote Fechado</option>
+                                <option>Projeto Fechado</option>
+                                <option>Por Hora</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-sm text-slate-400">System Type</label>
+                            <input id="new-project-system_type" type="text" class="w-full mt-1 p-2 rounded bg-slate-800 border border-slate-700" />
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-2 mt-4">
+                        <button type="button" id="new-project-cancel" class="px-3 py-1 rounded-md bg-slate-700 text-white">Cancelar</button>
+                        <button type="submit" id="new-project-save" class="px-3 py-1 rounded-md bg-cyan-500 text-slate-900">Salvar</button>
+                    </div>
+                </form>
             </div>
         </div>
 
@@ -464,6 +516,204 @@
         dayjs.extend(window.dayjs_plugin_isBetween);
 
         document.addEventListener('DOMContentLoaded', () => {
+                // New project modal elements
+                const openNewProjectBtn = document.getElementById('open-new-project-btn');
+                const newProjectModal = document.getElementById('new-project-modal');
+                const newProjectForm = document.getElementById('new-project-form');
+                const newProjectCancel = document.getElementById('new-project-cancel');
+
+                function openNewProjectModal() {
+                    newProjectForm.reset();
+                    newProjectModal.classList.remove('hidden');
+                }
+                function closeNewProjectModal() {
+                    newProjectModal.classList.add('hidden');
+                }
+
+                if (openNewProjectBtn) openNewProjectBtn.addEventListener('click', openNewProjectModal);
+                if (newProjectCancel) newProjectCancel.addEventListener('click', closeNewProjectModal);
+
+                // Create project handler (robust: tenta vários endpoints e formatos de payload)
+                // Helper: gera variantes do payload com nomes comuns (PT/EN/camel/snake)
+                function makePayloadVariants(base) {
+                    const variants = [];
+                    const baseNormalized = {
+                        name: base.name,
+                        client: base.client,
+                        start_date: base.start_date,
+                        end_date: base.end_date,
+                        plan: base.plan,
+                        system_type: base.system_type
+                    };
+
+                    // common variants
+                    variants.push(baseNormalized);
+                    variants.push({
+                        name: base.name,
+                        cliente: base.client,
+                        start: base.start_date,
+                        end: base.end_date,
+                        plano: base.plan,
+                        system_type: base.system_type
+                    });
+                    variants.push({
+                        nome: base.name,
+                        cliente: base.client,
+                        startDate: base.start_date,
+                        endDate: base.end_date,
+                        plan: base.plan,
+                        systemType: base.system_type
+                    });
+                    variants.push({
+                        name: base.name,
+                        client: base.client,
+                        startDate: base.start_date,
+                        finish_date: base.end_date,
+                        plan: base.plan,
+                        type: base.system_type
+                    });
+
+                    // remove duplicates / undefined values
+                    return variants.map(v => {
+                        return Object.fromEntries(Object.entries(v).filter(([k, val]) => val !== undefined && val !== null && val !== ''));
+                    });
+                }
+
+                // Normalize project object returned by backend into client shape
+                function normalizeProjectForClient(p) {
+                    return {
+                        id: p.id ?? p._id ?? p._id_str ?? '',
+                        name: pick(p, 'name', 'nome') || p.name || '—',
+                        client: pick(p, 'client', 'cliente') || p.client || '',
+                        plan: pick(p, 'plan', 'plano', 'type') || p.plan || 'Desconhecido',
+                        start_date: pick(p, 'start_date', 'startDate', 'start') || p.start_date || null,
+                        end_date: pick(p, 'end_date', 'endDate', 'end', 'finish_date') || p.end_date || null,
+                        status: normalizeStatus(p.status ?? p.estado ?? p.situacao) || 'Aguardando Início',
+                        system_type: p.system_type ?? p.systemType ?? p.type ?? ''
+                    };
+                }
+
+                // Render projects table from an array (doesn't fetch)
+                function renderProjectsTable(projects) {
+                    const tableBody = document.getElementById('projects-table-body');
+                    tableBody.innerHTML = '';
+                    projects.forEach(p => {
+                        const statusColors = {
+                            'Em Execução': 'text-cyan-400',
+                            'Concluído': 'text-green-400',
+                            'Pausado': 'text-yellow-400',
+                            'Aguardando Início': 'text-purple-400'
+                        };
+                        const rowEl = document.createElement('tr');
+                        rowEl.className = 'border-b border-slate-800 hover:bg-slate-800/50 cursor-pointer transition-colors';
+                        rowEl.dataset.projectId = p.id ?? '';
+                        rowEl.innerHTML = `
+                            <td class="p-4 font-semibold">${escapeHtml(p.name)}</td>
+                            <td class="p-4 text-slate-400">${escapeHtml(p.client)}</td>
+                            <td class="p-4"><span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColors[p.status] || 'text-white'} bg-opacity-20 ${ (statusColors[p.status] || 'text-white').replace('text', 'bg') }">${escapeHtml(p.status)}</span></td>
+                            <td class="p-4 text-slate-400">${p.start_date ? dayjs(p.start_date).format('DD/MM/YYYY') : '–'}</td>
+                            <td class="p-4 text-slate-400">${p.end_date ? dayjs(p.end_date).format('DD/MM/YYYY') : '–'}</td>
+                        `;
+                        rowEl.addEventListener('click', () => navigateToProjectDetails(p.id ?? ''));
+                        tableBody.appendChild(rowEl);
+                    });
+                }
+
+                 // tenta criar projeto em múltiplos endpoints/formatos
+                 async function createProject(basePayload) {
+                     const endpoints = ['/api/projects', '/api/projects/create', '/projects', '/api/v1/projects'];
+                     const variants = makePayloadVariants(basePayload);
+
+                     for (const ep of endpoints) {
+                         for (const v of variants) {
+                             try {
+                                 const res = await fetch(ep, {
+                                     method: 'POST',
+                                     headers: { 'Content-Type': 'application/json' },
+                                     body: JSON.stringify(v)
+                                 });
+
+                                 // Se não OK, loga e tenta próxima variante
+                                 if (!res.ok) {
+                                     const txt = await safeReadText(res);
+                                     console.debug('createProject failed (status!=ok)', ep, res.status, txt);
+                                     continue;
+                                 }
+
+                                 // Verifica content-type antes de parsear JSON
+                                 const ct = (res.headers.get('content-type') || '').toLowerCase();
+                                 if (ct.includes('application/json')) {
+                                     try {
+                                         const json = await res.json();
+                                         return json;
+                                     } catch (err) {
+                                         console.debug('JSON parse error from', ep, err);
+                                         const txt = await safeReadText(res);
+                                         console.debug('Response text:', txt);
+                                         continue;
+                                     }
+                                 } else {
+                                     // resposta não-JSON (provavelmente o index.html foi retornado)
+                                     const txt = await safeReadText(res);
+                                     console.debug('Non-JSON response from', ep, res.status, txt.slice ? txt.slice(0, 1000) : txt);
+                                     // Tratar como falha e tentar próxima variante/endpoint
+                                     continue;
+                                 }
+                             } catch (err) {
+                                 console.debug('createProject error', ep, err);
+                             }
+                         }
+                     }
+                     throw new Error('Não foi possível persistir o projeto. Verifique o servidor ou ajuste payload/endpoint.');
+                 }
+
+                newProjectForm?.addEventListener('submit', async (e) => {
+                     e.preventDefault();
+                     const name = document.getElementById('new-project-name').value.trim();
+                     const client = document.getElementById('new-project-client').value.trim();
+                     const start_date = document.getElementById('new-project-start_date').value || null;
+                     const finish_date = document.getElementById('new-project-finish_date').value || null;
+                     const plan = document.getElementById('new-project-plan').value;
+                     const system_type = document.getElementById('new-project-system_type').value.trim();
+ 
+                     if (!name) { alert('O nome do projeto é obrigatório.'); return; }
+ 
+                     const payload = {
+                         name,
+                         client,
+                         start_date,
+                         end_date: finish_date,
+                         plan,
+                         system_type
+                     };
+ 
+                     try {
+                        const created = await createProject(payload);
+                        console.log('createProject response:', created);
+ 
+                        // If backend returned the created object, insert it optimistically into the UI
+                        if (created && typeof created === 'object') {
+                            const normalized = normalizeProjectForClient(created);
+                            // ensure projectsCache exists
+                            projectsCache = projectsCache || [];
+                            // add to top of list and re-render from cache
+                            projectsCache.unshift(normalized);
+                            renderProjectsTable(projectsCache);
+                            // also update metrics/dashboard
+                            updateDashboard();
+                        } else {
+                            // fallback: refresh from server (in case backend persisted but didn't return object)
+                            await updateProjectsList();
+                            await updateDashboard();
+                        }
+ 
+                        closeNewProjectModal();
+                     } catch (err) {
+                         console.error('Erro ao criar projeto', err);
+                         alert(err.message || 'Erro ao criar projeto. Verifique console/Network.');
+                     }
+                 });
+
             const sidebar = document.getElementById('sidebar');
             const sidebarToggle = document.getElementById('sidebar-toggle');
             const toggleIcon = document.getElementById('toggle-icon');
